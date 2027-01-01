@@ -10,8 +10,12 @@ apply-custom-patches.py
 4. 清除默认 rendezvous server（启动不自动连接）
 5. 禁用「启动时检查软件更新」默认勾选
 6. Windows 键盘输入兼容 AutoHotkey 热键
+7. AppImage 作业禁用（上游 pip 打包依赖已坏）
+8. Windows CI 修复：新版 runner 镜像缺 unzip——「Install flutter」步骤
+   （subosito/flutter-action 内部解压 985MB SDK zip 依赖 unzip）前预装
+   ghauxiliary Unzip；sciter x86 作业里解 usbmmidd_v2.zip 改用 PowerShell。
 
-已按上游 v1.5.0 代码核对锚点。任何一处锚点找不到都会打 ⚠️ 并计入失败，
+已按上游 v1.5.5 代码核对锚点。任何一处锚点找不到都会打 ⚠️ 并计入失败，
 脚本最终以非零退出码结束——同步流水线据此中断构建，绝不静默半打补丁。
 """
 import os
@@ -78,7 +82,7 @@ def main():
     total = 0
 
     # ── 1. src/ipc.rs — 移除 hide_cm 的 pro/custom_client 限制 ──
-    print("[1/8] src/ipc.rs")
+    print("[1/9] src/ipc.rs")
     if patch_file("src/ipc.rs", [(
         '} else if name == "hide_cm" {\n'
         '                    value = if crate::hbbs_http::sync::is_pro() || crate::common::is_custom_client()\n'
@@ -95,7 +99,7 @@ def main():
     )], "ipc.rs"): total += 1
 
     # ── 2. desktop_setting_page.dart — 恢复 hide_cm UI ──
-    print("\n[2/8] desktop_setting_page.dart")
+    print("\n[2/9] desktop_setting_page.dart")
     if patch_file("flutter/lib/desktop/pages/desktop_setting_page.dart", [(
         '            // if (usePassword)\n'
         '            //   hide_cm(!locked).marginOnly(left: _kContentHSubMargin - 6),',
@@ -108,7 +112,7 @@ def main():
 
     # ── 3. server_model.dart — 恢复 hideCm 逻辑（5处）──
     # 注意：1.5.0 的字段就是 hideCm（无下划线前缀），直接还原注释块即可。
-    print("\n[3/8] server_model.dart")
+    print("\n[3/9] server_model.dart")
     if patch_file("flutter/lib/models/server_model.dart", [
         # 3a: setVerificationMethod
         (
@@ -227,7 +231,7 @@ def main():
     ], "server_model.dart"): total += 1
 
     # ── 4. config.rs — Change ID 强制开启 + 清空默认服务器 + 检查更新默认关 ──
-    print("\n[4/8] libs/hbb_common/src/config.rs")
+    print("\n[4/9] libs/hbb_common/src/config.rs")
     ok_cfg = patch_file("libs/hbb_common/src/config.rs", [
         (
             '    pub fn is_disable_change_id() -> bool {\n'
@@ -281,7 +285,7 @@ def main():
     if ok_cfg and ok_cfg_regex: total += 1
 
     # ── 5. common.dart — isChangeIdDisabled 强制 false + 检查更新默认关 ──
-    print("\n[5/8] flutter/lib/common.dart")
+    print("\n[5/9] flutter/lib/common.dart")
     if patch_file("flutter/lib/common.dart", [
         (
             "bool isChangeIdDisabled() =>\n"
@@ -312,7 +316,7 @@ def main():
     ], "common.dart"): total += 1
 
     # ── 6. ui_interface.rs — 跳过 rendezvous server 验证 ──
-    print("\n[6/8] src/ui_interface.rs")
+    print("\n[6/9] src/ui_interface.rs")
     if patch_file("src/ui_interface.rs", [(
         '    #[cfg(not(any(target_os = "android", target_os = "ios")))]\n'
         '    let rendezvous_servers = crate::ipc::get_rendezvous_servers(1_000).await;\n'
@@ -366,7 +370,7 @@ def main():
     # 改为 macOS-only（修字符映射），Windows 落到下方 key_down/key_up，
     # 让 AutoHotkey 能检测 WM_KEYDOWN/WM_KEYUP 的 VK 热键。
     # process_unicode / process_seq 不动（它们没有 hotkey 参数）。
-    print("\n[7/8] src/server/input_service.rs (Windows AHK fix)")
+    print("\n[7/9] src/server/input_service.rs (Windows AHK fix)")
     if patch_file("src/server/input_service.rs", [(
         '    #[cfg(any(target_os = "macos", target_os = "windows"))]\n'
         '    if !_hotkey {\n'
@@ -396,7 +400,7 @@ def main():
     )], "input_service.rs"): total += 1
 
     # ── 8. flutter-build.yml — 禁用 AppImage 构建（pip/appimage-builder 上游已坏）──
-    print("\n[8/8] .github/workflows/flutter-build.yml (disable appimage job)")
+    print("\n[8/9] .github/workflows/flutter-build.yml (disable appimage job)")
     if patch_file_regex(".github/workflows/flutter-build.yml", [(
             r'(  build-appimage:\n'
             r'    name: Build appimage \$\{\{ matrix\.job\.target \}\}\n'
@@ -410,16 +414,52 @@ def main():
             "if: false  # RustDesk-Lu: appimage-builder pip bug",
     )], "flutter-build.yml"): total += 1
 
+    # ── 9. flutter-build.yml — Windows CI 修复：runner 镜像缺 unzip ──
+    # 2026-12 起 GitHub Windows runner 镜像不再自带 unzip：
+    #  a) subosito/flutter-action 的 setup.sh 解 SDK zip 需要它（三个
+    #     Windows flutter 作业全在 Install flutter / 其后步骤死）；
+    #  b) sciter x86 作业解 usbmmidd_v2.zip 直接调 unzip → exit 127。
+    print("\n[9/9] .github/workflows/flutter-build.yml (Windows unzip fix)")
+    if patch_file(".github/workflows/flutter-build.yml", [
+        (
+            '      - name: Install flutter\n'
+            '        id: flutter\n',
+
+            '      - name: Ensure unzip for flutter-action  # RustDesk-Lu: Dec-2026 runner image lacks unzip\n'
+            '        shell: pwsh\n'
+            '        run: |\n'
+            '          if (Get-Command unzip -ErrorAction SilentlyContinue) { exit 0 }\n'
+            '          choco install unzip -y --no-progress --limit-output\n'
+            '          foreach ($d in @("C:\\Program Files\\Unzip\\bin","C:\\Program Files\\Git\\usr\\bin")) {\n'
+            '            if (Test-Path (Join-Path $d "unzip.exe")) {\n'
+            '              $d | Out-File -FilePath $env:GITHUB_PATH -Encoding ascii -Append\n'
+            '            }\n'
+            '          }\n'
+            '          Get-Command unzip\n\n'
+            '      - name: Install flutter\n'
+            '        id: flutter\n',
+
+            "Install flutter: pre-ensure unzip on Windows runners"
+        ),
+        (
+            '          unzip usbmmidd_v2.zip\n',
+
+            '          powershell.exe -NoProfile -Command "Expand-Archive -Path usbmmidd_v2.zip -DestinationPath ." # RustDesk-Lu: image lacks unzip\n',
+
+            "sciter-x86: unzip usbmmidd_v2.zip -> PowerShell Expand-Archive"
+        ),
+    ], "flutter-build.yml (unzip fix)"): total += 1
+
     print(f"\n{'='*50}")
     if failures:
         print(f"💥 FAILED: {len(failures)} anchor(s) not found — abort, do NOT ship a half-patched build:")
         for f in failures:
             print(f"  - {f}")
         sys.exit(1)
-    if total == 8:
-        print(f"🎉 Done! Applied all patch groups ({total}/8).")
+    if total == 9:
+        print(f"🎉 Done! Applied all patch groups ({total}/9).")
     else:
-        print(f"💥 Done but incomplete: {total}/8 patch groups. Aborting.")
+        print(f"💥 Done but incomplete: {total}/9 patch groups. Aborting.")
         sys.exit(1)
 
 if __name__ == "__main__":
